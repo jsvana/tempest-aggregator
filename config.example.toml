@@ -1,0 +1,61 @@
+# tempest-aggregator configuration
+
+[server]
+bind = "0.0.0.0:8080"
+
+[storage]
+# "sqlite" (persistent, default) or "memory" (ephemeral, mostly for testing).
+backend = "sqlite"
+path = "/data/tempest.db"
+
+[home_assistant]
+url = "http://homeassistant.local:8123"
+# Long-lived access token (Profile -> Security -> Long-lived access tokens).
+# Leave empty to read it from the HA_TOKEN environment variable instead.
+token = ""
+poll_interval_secs = 60
+
+# Map Home Assistant Tempest entities to metric names. Adjust entity_ids to
+# match your integration (check Developer Tools -> States in HA).
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_temperature"
+metric = "temperature"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_humidity"
+metric = "humidity"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_pressure"
+metric = "pressure"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_wind_speed"
+metric = "wind_speed"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_wind_gust"
+metric = "wind_gust"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_wind_direction"
+metric = "wind_direction"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_rain_rate"
+metric = "rain_rate"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_uv_index"
+metric = "uv_index"
+
+[[home_assistant.entities]]
+entity_id = "sensor.tempest_illuminance"
+metric = "illuminance"
+
+# Optional pre-provisioned tokens (sha256 hex of the raw token). Mostly useful
+# with the memory backend, where CLI-created tokens do not survive restarts:
+#   printf '%s' "twa_..." | shasum -a 256
+# [[auth.static_tokens]]
+# token_sha256 = "..."
+# scopes = ["read"]

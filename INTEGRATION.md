@@ -1,11 +1,11 @@
 # House weather integration
 
-The aggregator lives at **`http://tempest.westpeninsulashould.works:8095`**
+The aggregator lives at **`https://tempest.westpeninsulashould.works`**
 and collects weather from everyone's houses. The seabird `!tempest` command
 prints the latest line for every house reporting.
 
-You need the API token you were given. Keep it secret — and note the API is
-plain HTTP, so don't reuse a token value you care about elsewhere.
+You need the API token you were given. Keep it secret. Traffic is TLS
+(Let's Encrypt), so tokens are encrypted in transit.
 
 ## Getting started
 
@@ -18,7 +18,7 @@ plain HTTP, so don't reuse a token value you care about elsewhere.
 
 ```bash
 curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
-  http://tempest.westpeninsulashould.works:8095/api/v1/latest
+  https://tempest.westpeninsulashould.works/api/v1/latest
 ```
 
 or just type `!tempest` in chat.
@@ -34,7 +34,7 @@ States — and add or drop metrics freely):
 ```yaml
 rest_command:
   tempest_aggregator_push:
-    url: "http://tempest.westpeninsulashould.works:8095/api/v1/observations"
+    url: "https://tempest.westpeninsulashould.works/api/v1/observations"
     method: post
     content_type: "application/json"
     headers:
@@ -94,7 +94,7 @@ curl -s -X POST \
   -H "Content-Type: application/json" \
   -d "[{\"metric\":\"yourname.temperature\",\"value\":$TEMP},
        {\"metric\":\"yourname.humidity\",\"value\":$HUMIDITY}]" \
-  http://tempest.westpeninsulashould.works:8095/api/v1/observations
+  https://tempest.westpeninsulashould.works/api/v1/observations
 ```
 
 ## The API, in general
@@ -115,7 +115,7 @@ curl -X POST \
     {"metric": "yourname.uv_index",    "value": 3.2},
     {"metric": "yourname.pressure",    "value": 29.92}
   ]' \
-  http://tempest.westpeninsulashould.works:8095/api/v1/observations
+  https://tempest.westpeninsulashould.works/api/v1/observations
 ```
 
 Rules:
@@ -139,16 +139,16 @@ Rules:
 ```bash
 # Latest value per metric, all houses
 curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
-  http://tempest.westpeninsulashould.works:8095/api/v1/latest
+  https://tempest.westpeninsulashould.works/api/v1/latest
 
 # All known metric names
 curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
-  http://tempest.westpeninsulashould.works:8095/api/v1/metrics
+  https://tempest.westpeninsulashould.works/api/v1/metrics
 
 # Distribution over a window: count/min/max/mean/stddev, p50/p90/p95/p99,
 # histogram. Window suffixes: s, m, h, d, w. Buckets 1-500 (default 20).
 curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
-  "http://tempest.westpeninsulashould.works:8095/api/v1/distributions/jsvana.temperature?window=24h&buckets=20"
+  "https://tempest.westpeninsulashould.works/api/v1/distributions/jsvana.temperature?window=24h&buckets=20"
 ```
 
 ## Chat

@@ -1,11 +1,11 @@
 # tempest-aggregator
 
-Aggregates WeatherFlow Tempest weather data pulled from Home Assistant.
-Pushing your own house's weather? See [INTEGRATION.md](INTEGRATION.md). A
-background poller reads the Tempest sensor entities from the Home Assistant
-REST API on an interval and stores them in a pluggable backend; a
-token-authenticated HTTP API exposes the latest values and statistical
-distributions.
+Aggregates weather data from any number of houses. Clients push observations
+to a token-authenticated HTTP API (see [INTEGRATION.md](INTEGRATION.md) for
+how to start publishing, including a Home Assistant automation recipe);
+storage is pluggable, and the API exposes latest values and statistical
+distributions per metric. An optional built-in poller can pull Home Assistant
+entities instead of being pushed to.
 
 ## Quick start
 
@@ -27,10 +27,12 @@ See `config.example.toml` for the full annotated config. Highlights:
   Storage is behind a small `Storage` trait (`src/storage/mod.rs`), so adding
   Postgres/InfluxDB/VictoriaMetrics later is a matter of implementing one
   trait.
-- `home_assistant` — base URL, long-lived access token (or the `HA_TOKEN` env
-  var), poll interval, and a list of `entity_id -> metric` mappings. Omit the
-  whole section to run as a pure push-based API (write via
-  `POST /api/v1/observations` instead).
+- `home_assistant` — optional pull mode: base URL, long-lived access token
+  (or the `HA_TOKEN` env var), poll interval, and a list of
+  `entity_id -> metric` mappings. Omit the whole section to run as a pure
+  push-based API (clients write via `POST /api/v1/observations` — the
+  reference deployment works this way, with Home Assistant pushing via a
+  `rest_command` automation; see [INTEGRATION.md](INTEGRATION.md)).
 - The config path defaults to `./config.toml`; override with `--config` or the
   `TWA_CONFIG` env var.
 

@@ -7,7 +7,97 @@ prints the latest line for every house reporting.
 You need the API token you were given. Keep it secret — and note the API is
 plain HTTP, so don't reuse a token value you care about elsewhere.
 
-## Pushing your house's weather
+## Getting started
+
+1. **Get a write token** from jsvana (a `twa_...` string). Tokens are scoped;
+   yours can read and write.
+2. **Pick a house name** — a short lowercase prefix like `belak`. It becomes
+   part of every metric name and is how the bot labels your line.
+3. **Publish on a schedule** using whichever of the recipes below fits your
+   setup, and check your line shows up:
+
+```bash
+curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
+  http://tempest.westpeninsulashould.works:8095/api/v1/latest
+```
+
+or just type `!tempest` in chat.
+
+## Recipe: Home Assistant
+
+If your weather station already feeds Home Assistant, add a `rest_command`
+plus a one-minute automation. This is how jsvana's house publishes.
+
+In `configuration.yaml` (adjust the entity IDs to yours — Developer Tools →
+States — and add or drop metrics freely):
+
+```yaml
+rest_command:
+  tempest_aggregator_push:
+    url: "http://tempest.westpeninsulashould.works:8095/api/v1/observations"
+    method: post
+    content_type: "application/json"
+    headers:
+      authorization: "Bearer twa_YOUR_TOKEN"
+    payload: >-
+      {%- set entities = {
+        'temperature': 'sensor.your_station_temperature',
+        'humidity': 'sensor.your_station_humidity',
+        'pressure': 'sensor.your_station_pressure',
+        'wind_speed': 'sensor.your_station_wind_speed',
+        'wind_gust': 'sensor.your_station_wind_gust',
+        'wind_direction': 'sensor.your_station_wind_direction',
+        'rain_rate': 'sensor.your_station_rain_rate',
+        'uv_index': 'sensor.your_station_uv_index',
+      } -%}
+      [{%- for name, entity_id in entities.items() if is_number(states(entity_id)) -%}
+      {"metric": "yourname.{{ name }}", "value": {{ states(entity_id) }}}{{ "," if not loop.last }}
+      {%- endfor -%}]
+```
+
+The `is_number` filter drops `unavailable`/`unknown` sensors instead of
+producing broken JSON.
+
+In `automations.yaml` (or via the UI):
+
+```yaml
+- id: tempest_aggregator_push
+  alias: Push weather to tempest-aggregator
+  triggers:
+    - trigger: time_pattern
+      minutes: /1
+  actions:
+    - action: rest_command.tempest_aggregator_push
+  mode: single
+```
+
+Restart Home Assistant once (a brand-new `rest_command:` block only loads at
+startup; after that, edits just need a `rest_command` reload).
+
+## Recipe: cron + curl
+
+No Home Assistant needed — anything that can make an HTTP request works.
+Wherever your numbers come from (station API, scraping, a sensor script):
+
+```bash
+# /etc/cron.d/tempest-push  (or a systemd timer)
+* * * * * you /usr/local/bin/push-weather.sh
+```
+
+```bash
+#!/bin/sh
+# push-weather.sh — replace the echo with however you read your station
+TEMP=$(echo 72.5)
+HUMIDITY=$(echo 61)
+curl -s -X POST \
+  -H "Authorization: Bearer twa_YOUR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "[{\"metric\":\"yourname.temperature\",\"value\":$TEMP},
+       {\"metric\":\"yourname.humidity\",\"value\":$HUMIDITY}]" \
+  http://tempest.westpeninsulashould.works:8095/api/v1/observations
+```
+
+## The API, in general
 
 One request, as often as you like (once a minute is plenty):
 

@@ -156,8 +156,8 @@ curl -H "Authorization: Bearer twa_YOUR_TOKEN" \
 `!tempest` in any seabird channel prints one line per house:
 
 ```
-jsvana: 🌡️ 77.0°F 💧 66% 🌬️ 3.0 mph (gust 5.2, N) ☀️ UV 2.5 29.93 inHg — 42s ago
+jsvana: Currently 62.1°F, Feels Like 62.0°F. High 79.8°F, Low 62.1°F. Humidity 85%.
 ```
 
-The age at the end is the freshest sample for that house, so you can tell at
-a glance whose feed has gone stale.
+High/Low are over the last 24 hours. A house whose freshest sample is older
+than 15 minutes gets a "Last report X ago" note so stale feeds are obvious.

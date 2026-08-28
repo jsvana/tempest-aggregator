@@ -1,6 +1,7 @@
 # tempest-aggregator
 
-Aggregates WeatherFlow Tempest weather data pulled from Home Assistant. A
+Aggregates WeatherFlow Tempest weather data pulled from Home Assistant.
+Pushing your own house's weather? See [INTEGRATION.md](INTEGRATION.md). A
 background poller reads the Tempest sensor entities from the Home Assistant
 REST API on an interval and stores them in a pluggable backend; a
 token-authenticated HTTP API exposes the latest values and statistical

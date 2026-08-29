@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -8,6 +9,11 @@ use axum::routing::{get, post};
 use axum::{middleware, Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use tower::limit::GlobalConcurrencyLimitLayer;
+use tower_governor::governor::GovernorConfigBuilder;
+use tower_governor::key_extractor::SmartIpKeyExtractor;
+use tower_governor::GovernorLayer;
+use tower_http::timeout::TimeoutLayer;
 
 use crate::auth;
 use crate::config::Config;
@@ -25,6 +31,15 @@ const MAX_METRIC_LEN: usize = 128;
 const MAX_OBSERVATIONS_PER_REQUEST: usize = 10_000;
 /// Upper bound on a distribution query window (30 days) to prevent full-table scans.
 const MAX_WINDOW_SECS: i64 = 30 * 86_400;
+/// Fail any request that runs longer than this (bounds slow/hung handlers).
+const REQUEST_TIMEOUT_SECS: u64 = 15;
+/// Cap total in-flight `/api/v1` requests so the small SQLite pool and the tokio
+/// runtime cannot be saturated by a burst of expensive reads.
+const MAX_INFLIGHT_REQUESTS: usize = 128;
+/// Per-IP rate limit: replenish one request every 500ms (~2/s sustained)...
+const RATE_LIMIT_REPLENISH_MS: u64 = 500;
+/// ...with a burst allowance well above what a legitimate poller/reader needs.
+const RATE_LIMIT_BURST: u32 = 30;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -48,9 +63,45 @@ pub fn router(state: AppState) -> Router {
             auth::require_write,
         ));
 
+    // Per-IP rate limiting. SmartIpKeyExtractor reads X-Forwarded-For / Forwarded
+    // (set by the terminating reverse proxy) and falls back to the peer IP from
+    // ConnectInfo, so the server must be served with connect-info (see main.rs).
+    let mut governor_builder = GovernorConfigBuilder::default();
+    let mut governor_builder = governor_builder.key_extractor(SmartIpKeyExtractor);
+    governor_builder
+        .per_millisecond(RATE_LIMIT_REPLENISH_MS)
+        .burst_size(RATE_LIMIT_BURST);
+    let governor_conf = Arc::new(
+        governor_builder
+            .finish()
+            .expect("governor config has non-zero period and burst"),
+    );
+
+    // Reclaim idle per-IP buckets so the limiter map cannot grow without bound.
+    let limiter = governor_conf.limiter().clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            limiter.retain_recent();
+        }
+    });
+
+    // Applied outermost-first: rate limit rejects floods cheaply, the concurrency
+    // limit caps in-flight work, then the timeout bounds each surviving request —
+    // all ahead of the per-route auth middleware and its pre-auth DB lookup.
+    let api = read_routes
+        .merge(write_routes)
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(REQUEST_TIMEOUT_SECS),
+        ))
+        .layer(GlobalConcurrencyLimitLayer::new(MAX_INFLIGHT_REQUESTS))
+        .layer(GovernorLayer::new(governor_conf));
+
     Router::new()
         .route("/healthz", get(healthz))
-        .nest("/api/v1", read_routes.merge(write_routes))
+        .nest("/api/v1", api)
         .with_state(state)
 }
 

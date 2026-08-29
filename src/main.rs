@@ -93,9 +93,14 @@ async fn serve(config: config::Config, storage: Arc<dyn storage::Storage>) -> Re
         .with_context(|| format!("binding to {}", config.server.bind))?;
     tracing::info!("listening on {}", config.server.bind);
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // connect-info makes the peer socket address available to the per-IP rate
+    // limiter as a fallback when no forwarded-for header is present.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

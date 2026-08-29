@@ -82,13 +82,19 @@ impl Storage for SqliteStorage {
     }
 
     async fn latest(&self) -> Result<Vec<Observation>> {
+        // Pick exactly one row per metric via the unique id, breaking ts ties by
+        // most-recent insert (id DESC). A bare-column GROUP BY would otherwise
+        // return `value` from an arbitrary row of the tied group.
         let rows = sqlx::query(
             r#"
             SELECT o.metric, o.value, o.ts
             FROM observations o
-            JOIN (SELECT metric, MAX(ts) AS max_ts FROM observations GROUP BY metric) m
-              ON o.metric = m.metric AND o.ts = m.max_ts
-            GROUP BY o.metric
+            WHERE o.id = (
+                SELECT i.id FROM observations i
+                WHERE i.metric = o.metric
+                ORDER BY i.ts DESC, i.id DESC
+                LIMIT 1
+            )
             ORDER BY o.metric
             "#,
         )

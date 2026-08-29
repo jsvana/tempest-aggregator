@@ -37,7 +37,11 @@ impl Storage for MemoryStorage {
                 bail!("metric cardinality limit reached ({MAX_METRICS} distinct metrics)");
             }
             let series = store.entry(obs.metric.clone()).or_default();
-            series.push(obs.clone());
+            // Keep the series sorted by ts (inserting after any equal-ts samples)
+            // so eviction drops the OLDEST data, not the earliest-inserted. This
+            // stops a client-controlled `ts` backfill from flushing recent samples.
+            let idx = series.partition_point(|existing| existing.ts <= obs.ts);
+            series.insert(idx, obs.clone());
             if series.len() > MAX_SAMPLES_PER_METRIC {
                 let excess = series.len() - MAX_SAMPLES_PER_METRIC;
                 series.drain(..excess);
@@ -48,9 +52,11 @@ impl Storage for MemoryStorage {
 
     async fn latest(&self) -> Result<Vec<Observation>> {
         let store = self.observations.read().unwrap();
+        // The series is kept sorted by ts, so the tail is the latest sample
+        // (last-inserted on a ts tie) — matching the SQLite backend's tiebreak.
         let mut result: Vec<Observation> = store
             .values()
-            .filter_map(|series| series.iter().max_by_key(|obs| obs.ts).cloned())
+            .filter_map(|series| series.last().cloned())
             .collect();
         result.sort_by(|a, b| a.metric.cmp(&b.metric));
         Ok(result)
@@ -116,5 +122,36 @@ impl Storage for MemoryStorage {
         let before = tokens.len();
         tokens.retain(|_, info| info.name != name);
         Ok(tokens.len() < before)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn obs(metric: &str, value: f64, ts: i64) -> Observation {
+        Observation {
+            metric: metric.to_string(),
+            value,
+            ts,
+        }
+    }
+
+    #[tokio::test]
+    async fn latest_uses_highest_ts_and_breaks_ties_by_last_insert() {
+        let store = MemoryStorage::new();
+        store
+            .insert_observations(&[
+                obs("m", 1.0, 100),
+                obs("m", 2.0, 50),  // older backfill must not become "latest"
+                obs("m", 3.0, 100), // ties newest ts, inserted later -> wins
+            ])
+            .await
+            .unwrap();
+
+        let latest = store.latest().await.unwrap();
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].ts, 100);
+        assert_eq!(latest[0].value, 3.0);
     }
 }

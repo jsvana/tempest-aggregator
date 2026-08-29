@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1-slim-bookworm@sha256:1469a27c125cb5a3aebfa4f4e4665d935b02fb72cc093b2c974b3d740e43f157 AS builder
 WORKDIR /app
 
 # Cache dependencies separately from source changes.
@@ -12,7 +12,7 @@ COPY src ./src
 RUN cargo build --release --locked
 
 # Runtime stage
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*

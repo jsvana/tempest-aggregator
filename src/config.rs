@@ -40,7 +40,10 @@ impl Default for StorageConfig {
     fn default() -> Self {
         Self {
             backend: StorageBackend::Sqlite,
-            path: "tempest.db".to_string(),
+            // Absolute path under the container's declared /data volume so an
+            // omitted [storage] section does not silently persist to the
+            // ephemeral container layer (lost on recreate).
+            path: "/data/tempest.db".to_string(),
         }
     }
 }
@@ -88,6 +91,10 @@ pub struct AuthConfig {
 pub struct StaticToken {
     pub token_sha256: String,
     pub scopes: Vec<String>,
+    /// Metric namespace this token owns (see [`crate::models::TokenInfo::prefix`]).
+    /// Omit for an unrestricted (admin) token.
+    #[serde(default)]
+    pub prefix: Option<String>,
 }
 
 pub fn load(path: &Path) -> Result<Config> {

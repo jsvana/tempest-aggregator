@@ -22,6 +22,13 @@ pub fn spawn_poller(
         tracing::warn!("home_assistant.entities is empty; poller disabled");
         return None;
     }
+    if is_cleartext_remote(&ha.url) {
+        tracing::warn!(
+            "home_assistant.url is plain http to a non-loopback host ({}); the long-lived \
+             token will be sent in cleartext on every poll. Use https://.",
+            ha.url
+        );
+    }
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -44,6 +51,20 @@ pub fn spawn_poller(
             tokio::time::sleep(interval).await;
         }
     }))
+}
+
+/// True for an `http://` URL whose host is not loopback — i.e. a config that
+/// transmits the HA token in cleartext across the network.
+fn is_cleartext_remote(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
 }
 
 async fn poll_once(

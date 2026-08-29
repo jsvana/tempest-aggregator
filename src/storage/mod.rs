@@ -27,6 +27,7 @@ pub trait Storage: Send + Sync {
         token_hash: &str,
         scopes: &[String],
         created_at: i64,
+        prefix: Option<&str>,
     ) -> Result<()>;
 
     async fn lookup_token(&self, token_hash: &str) -> Result<Option<TokenInfo>>;

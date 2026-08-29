@@ -5,11 +5,11 @@ WORKDIR /app
 # Cache dependencies separately from source changes.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
-    && cargo build --release \
+    && cargo build --release --locked \
     && rm -rf src target/release/tempest-aggregator target/release/deps/tempest_aggregator*
 
 COPY src ./src
-RUN cargo build --release
+RUN cargo build --release --locked
 
 # Runtime stage
 FROM debian:bookworm-slim
@@ -19,10 +19,19 @@ RUN apt-get update \
 
 COPY --from=builder /app/target/release/tempest-aggregator /usr/local/bin/tempest-aggregator
 
-# Mount your config at /config/config.toml and point storage.path at /data.
+# Run as an unprivileged user. /config holds the Home Assistant token and /data
+# holds the token-hash database, so the service should not run as root.
+RUN useradd --system --uid 10001 --user-group --no-create-home app \
+    && mkdir -p /data \
+    && chown app:app /data
+
+# Mount your config at /config/config.toml (read-only). The storage default is
+# /data/tempest.db; WORKDIR /data also keeps any relative path inside the volume.
 ENV TWA_CONFIG=/config/config.toml
+WORKDIR /data
 VOLUME ["/config", "/data"]
 EXPOSE 8080
+USER 10001:10001
 
 ENTRYPOINT ["tempest-aggregator"]
 CMD ["serve"]

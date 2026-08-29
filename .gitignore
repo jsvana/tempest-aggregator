@@ -5,3 +5,4 @@ config.toml
 *.db-wal
 CLAUDE.local.md
 .claude/settings.local.json
+.deepsec/

@@ -44,6 +44,11 @@ enum TokenCommand {
         /// Comma-separated scopes: read, write.
         #[arg(long, default_value = "read")]
         scopes: String,
+        /// Metric namespace this token owns (e.g. a house name). When set, the
+        /// token may only write metrics under `<prefix>.`. Omit for an
+        /// unrestricted (admin) token.
+        #[arg(long)]
+        prefix: Option<String>,
     },
     /// List token names and scopes.
     List,
@@ -67,9 +72,10 @@ async fn main() -> Result<()> {
     let config = config::load(&cli.config)?;
     let storage = storage::open(&config.storage).await?;
 
+    let backend = config.storage.backend;
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => serve(config, storage).await,
-        Command::Token { command } => token_command(command, storage).await,
+        Command::Token { command } => token_command(command, storage, backend).await,
     }
 }
 
@@ -88,17 +94,61 @@ async fn serve(config: config::Config, storage: Arc<dyn storage::Storage>) -> Re
     tracing::info!("listening on {}", config.server.bind);
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-            tracing::info!("shutting down");
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
 }
 
-async fn token_command(command: TokenCommand, storage: Arc<dyn storage::Storage>) -> Result<()> {
+/// Resolves when the process receives SIGINT or SIGTERM. As PID 1 in the
+/// container the kernel applies no default disposition, so SIGTERM (sent by
+/// `docker stop` / Kubernetes) must be handled explicitly or shutdown never runs.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.ok();
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(err) => {
+                tracing::error!("failed to install SIGTERM handler: {err}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    tracing::info!("shutting down");
+}
+
+async fn token_command(
+    command: TokenCommand,
+    storage: Arc<dyn storage::Storage>,
+    backend: config::StorageBackend,
+) -> Result<()> {
+    // The memory backend constructs a fresh, empty store per process, so a token
+    // written by this CLI invocation is dropped when it exits and never reaches
+    // the serving process. Fail loudly instead of reporting a phantom success.
+    if backend == config::StorageBackend::Memory {
+        bail!(
+            "the token CLI does not work with the memory backend (each process gets a \
+             separate in-memory store). Use [[auth.static_tokens]] in the config instead."
+        );
+    }
     match command {
-        TokenCommand::Create { name, scopes } => {
+        TokenCommand::Create {
+            name,
+            scopes,
+            prefix,
+        } => {
             let scopes: Vec<String> = scopes
                 .split(',')
                 .map(|s| s.trim().to_string())
@@ -120,6 +170,7 @@ async fn token_command(command: TokenCommand, storage: Arc<dyn storage::Storage>
                     &auth::hash_token(&token),
                     &scopes,
                     Utc::now().timestamp(),
+                    prefix.as_deref(),
                 )
                 .await?;
             println!("Token created. This value is shown only once:");
@@ -135,9 +186,10 @@ async fn token_command(command: TokenCommand, storage: Arc<dyn storage::Storage>
                     .map(|dt| dt.to_rfc3339())
                     .unwrap_or_default();
                 println!(
-                    "{}\tscopes={}\tcreated={}",
+                    "{}\tscopes={}\tprefix={}\tcreated={}",
                     info.name,
                     info.scopes.join(","),
+                    info.prefix.as_deref().unwrap_or("*"),
                     created
                 );
             }

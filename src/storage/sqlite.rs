@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS tokens (
     name TEXT NOT NULL UNIQUE,
     token_hash TEXT NOT NULL UNIQUE,
     scopes TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    prefix TEXT
 );
 "#;
 
@@ -43,8 +44,25 @@ impl SqliteStorage {
             .execute(&pool)
             .await
             .context("applying sqlite schema")?;
+        migrate(&pool).await.context("migrating sqlite schema")?;
         Ok(Self { pool })
     }
+}
+
+/// Additive migrations for databases created before a column existed.
+/// `CREATE TABLE IF NOT EXISTS` never alters an existing table, so new columns
+/// have to be added explicitly and idempotently.
+async fn migrate(pool: &SqlitePool) -> Result<()> {
+    let has_prefix = sqlx::query("SELECT 1 FROM pragma_table_info('tokens') WHERE name = 'prefix'")
+        .fetch_optional(pool)
+        .await?
+        .is_some();
+    if !has_prefix {
+        sqlx::query("ALTER TABLE tokens ADD COLUMN prefix TEXT")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -111,14 +129,16 @@ impl Storage for SqliteStorage {
         token_hash: &str,
         scopes: &[String],
         created_at: i64,
+        prefix: Option<&str>,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO tokens (name, token_hash, scopes, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT INTO tokens (name, token_hash, scopes, created_at, prefix) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(name)
         .bind(token_hash)
         .bind(scopes.join(","))
         .bind(created_at)
+        .bind(prefix)
         .execute(&self.pool)
         .await
         .with_context(|| format!("creating token {name} (name must be unique)"))?;
@@ -126,19 +146,21 @@ impl Storage for SqliteStorage {
     }
 
     async fn lookup_token(&self, token_hash: &str) -> Result<Option<TokenInfo>> {
-        let row = sqlx::query("SELECT name, scopes, created_at FROM tokens WHERE token_hash = ?")
-            .bind(token_hash)
-            .fetch_optional(&self.pool)
-            .await?;
+        let row =
+            sqlx::query("SELECT name, scopes, created_at, prefix FROM tokens WHERE token_hash = ?")
+                .bind(token_hash)
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(row.map(|row| TokenInfo {
             name: row.get("name"),
             scopes: parse_scopes(row.get("scopes")),
             created_at: row.get("created_at"),
+            prefix: row.get("prefix"),
         }))
     }
 
     async fn list_tokens(&self) -> Result<Vec<TokenInfo>> {
-        let rows = sqlx::query("SELECT name, scopes, created_at FROM tokens ORDER BY name")
+        let rows = sqlx::query("SELECT name, scopes, created_at, prefix FROM tokens ORDER BY name")
             .fetch_all(&self.pool)
             .await?;
         Ok(rows
@@ -147,6 +169,7 @@ impl Storage for SqliteStorage {
                 name: row.get("name"),
                 scopes: parse_scopes(row.get("scopes")),
                 created_at: row.get("created_at"),
+                prefix: row.get("prefix"),
             })
             .collect())
     }

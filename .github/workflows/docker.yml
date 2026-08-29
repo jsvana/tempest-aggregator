@@ -9,6 +9,13 @@ permissions:
   contents: read
   packages: write
 
+# Serialize per ref so a newer main push supersedes an in-flight older one and
+# `:latest` cannot end up pointing at the earlier commit's image. Tag refs get
+# their own group, so release builds are never cancelled by a main push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   publish:
     name: Publish image

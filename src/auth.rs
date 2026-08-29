@@ -6,6 +6,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 use crate::api::AppState;
+use crate::models::TokenInfo;
 
 pub const SCOPE_READ: &str = "read";
 pub const SCOPE_WRITE: &str = "write";
@@ -32,23 +33,32 @@ pub async fn require_write(
     authorize(state, request, next, SCOPE_WRITE).await
 }
 
-async fn authorize(state: AppState, request: Request, next: Next, scope: &str) -> Response {
+async fn authorize(state: AppState, mut request: Request, next: Next, scope: &str) -> Response {
     let Some(token) = bearer_token(&request) else {
         return error(StatusCode::UNAUTHORIZED, "missing bearer token");
     };
     let hash = hash_token(token);
 
-    let scopes = if let Some(static_token) = state
+    let info = if let Some(static_token) = state
         .config
         .auth
         .static_tokens
         .iter()
         .find(|t| t.token_sha256.eq_ignore_ascii_case(&hash))
     {
-        Some(static_token.scopes.clone())
+        Some(TokenInfo {
+            name: static_token
+                .prefix
+                .clone()
+                .map(|p| format!("static:{p}"))
+                .unwrap_or_else(|| "static".to_string()),
+            scopes: static_token.scopes.clone(),
+            created_at: 0,
+            prefix: static_token.prefix.clone(),
+        })
     } else {
         match state.storage.lookup_token(&hash).await {
-            Ok(info) => info.map(|i| i.scopes),
+            Ok(info) => info,
             Err(err) => {
                 tracing::error!("token lookup failed: {err:#}");
                 return error(StatusCode::INTERNAL_SERVER_ERROR, "token lookup failed");
@@ -56,23 +66,37 @@ async fn authorize(state: AppState, request: Request, next: Next, scope: &str) -
         }
     };
 
-    match scopes {
-        Some(scopes) if scopes.iter().any(|s| s == scope) => next.run(request).await,
+    match info {
+        Some(info) if info.scopes.iter().any(|s| s == scope) => {
+            // Make the authenticated identity available to handlers (e.g. for
+            // per-namespace write authorization and attribution).
+            request.extensions_mut().insert(info);
+            next.run(request).await
+        }
         Some(_) => error(
             StatusCode::FORBIDDEN,
             &format!("token lacks required scope: {scope}"),
         ),
-        None => error(StatusCode::UNAUTHORIZED, "unknown token"),
+        None => {
+            tracing::warn!("authentication failed: unknown token");
+            error(StatusCode::UNAUTHORIZED, "unknown token")
+        }
     }
 }
 
 fn bearer_token(request: &Request) -> Option<&str> {
-    request
+    let header = request
         .headers()
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
+        .ok()?;
+    // RFC 9110 §11.1: the auth scheme is case-insensitive.
+    let (scheme, credential) = header.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let credential = credential.trim();
+    (!credential.is_empty()).then_some(credential)
 }
 
 fn error(status: StatusCode, message: &str) -> Response {

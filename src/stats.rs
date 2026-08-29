@@ -97,20 +97,26 @@ fn histogram(sorted: &[f64], min: f64, max: f64, bucket_count: usize) -> Vec<Buc
 /// Parse a window like "90s", "15m", "24h", "7d", "2w" into seconds.
 pub fn parse_window(raw: &str) -> Option<i64> {
     let raw = raw.trim();
-    let (digits, unit) = raw.split_at(raw.len().checked_sub(1)?);
+    // Split off the final *character*, not the final byte: a byte-offset
+    // `split_at` panics when the input ends in a multi-byte UTF-8 sequence
+    // (e.g. "1°"), which is remotely reachable via the `?window=` query param.
+    let mut chars = raw.chars();
+    let unit = chars.next_back()?;
+    let digits = chars.as_str();
     let quantity: i64 = digits.parse().ok()?;
     if quantity <= 0 {
         return None;
     }
     let multiplier = match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
-        "w" => 604_800,
+        's' => 1,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86_400,
+        'w' => 604_800,
         _ => return None,
     };
-    Some(quantity * multiplier)
+    // checked_mul: a huge quantity would otherwise wrap to a negative window.
+    quantity.checked_mul(multiplier)
 }
 
 #[cfg(test)]
@@ -127,6 +133,16 @@ mod tests {
         assert_eq!(parse_window("24"), None);
         assert_eq!(parse_window("-1h"), None);
         assert_eq!(parse_window(""), None);
+    }
+
+    #[test]
+    fn parse_window_rejects_bad_input_without_panicking() {
+        // Multi-byte trailing char must not panic on a non-char-boundary split.
+        assert_eq!(parse_window("1°"), None);
+        assert_eq!(parse_window("°"), None);
+        assert_eq!(parse_window("1😀"), None);
+        // Overflow must saturate to None rather than wrap negative.
+        assert_eq!(parse_window("9223372036854775807w"), None);
     }
 
     #[test]

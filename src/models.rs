@@ -13,4 +13,7 @@ pub struct TokenInfo {
     pub name: String,
     pub scopes: Vec<String>,
     pub created_at: i64,
+    /// Metric namespace this token owns, e.g. "belak". When set, the token may
+    /// only write metrics under `<prefix>.`. `None` means unrestricted (admin).
+    pub prefix: Option<String>,
 }
